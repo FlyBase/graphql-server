@@ -10,17 +10,18 @@ esbuild
   .build({
     entryPoints: ['server/index.js'],
     platform: 'node',
-    watch: false/* argv.watch */,
     bundle: true,
-    target: 'node10.24.0',
+    metafile: true,
+    target: 'node22',
     outfile: 'dist/bundle.js',
-    external: ['express', 'pg-native'],
+    external: ['pg-native'],
     plugins: [
       loader({
         filterRegex: /\.(gql|graphql)$/,
       }),
     ],
   })
+  .then(result => require('fs').writeFileSync('dist/metafile.json', JSON.stringify(result.metafile, null, 2)))
   .catch((e) => {
     console.error(e.message)
     process.exit(1)

@@ -1,0 +1,7 @@
+*
+!dist/
+!dist/bundle.js
+!cluster.js
+!package.json
+!package-lock.json
+!Dockerfile.c6a

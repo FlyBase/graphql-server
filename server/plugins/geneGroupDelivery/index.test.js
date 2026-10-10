@@ -76,10 +76,17 @@ function request(m,id='FBgg0001106',query=doc,operationName){const req={body:{qu
  await hooks.didResolveOperation(ctx);work.aborted=true;work.emit('abort');work.emit('abort');assert.equal(cancel,1);
  const done=hooks.willSendResponse(ctx);assert.equal(release,0);finishCancel();await done;assert.equal(release,1);assert.equal(work.listenerCount('abort'),0);
  const normal=withGeneGroupCancellation(plugin,pool).requestDidStart({});await normal.didResolveOperation({context:{}});await normal.willSendResponse({});assert.equal(release,2);
- // Exercise Apollo's real error path: cancellation while waiting for a DB lease.
- const {ApolloServer,gql}=require('apollo-server');
+ // Exercise the replacement HTTP runtime's real setup-error cleanup path.
+ const express=require('express');const {buildSchema}=require('graphql');
+ const {createYogaMiddleware}=require('../../yogaRuntime');
  const disconnected=new EventEmitter();disconnected.aborted=true;let acquired=0,released=0;
- const actual=new ApolloServer({typeDefs:gql`type Query { ok: Boolean }`,resolvers:{Query:{ok:()=>true}},context:()=>({geneGroupWork:disconnected}),plugins:[withGeneGroupCancellation({requestDidStart:()=>({didResolveOperation:async rc=>{acquired++;rc.context.pgClient={processID:123}},willSendResponse:()=>{released++}})},{query:async()=>({})})]});
- const reply=await actual.executeOperation({query:'{ok}'});assert(reply.errors);assert.equal(acquired,1);assert.equal(released,1);assert.equal(disconnected.listenerCount('abort'),0);await actual.stop();
+ const schema=buildSchema('type Query { ok: Boolean }');schema.getQueryType().getFields().ok.resolve=()=>true;
+ const actual=express();actual.use(express.json());actual.use((req,res,next)=>{req.geneGroupWork=disconnected;next();});
+ actual.use(createYogaMiddleware({schema,plugins:[withGeneGroupCancellation({requestDidStart:()=>({didResolveOperation:async rc=>{acquired++;rc.context.pgClient={processID:123}},willSendResponse:()=>{released++}})},{query:async()=>({})})]}));
+ const listener=await new Promise(resolve=>{const s=actual.listen(0,'127.0.0.1',()=>resolve(s));});
+ try {
+   const response=await fetch(`http://127.0.0.1:${listener.address().port}/`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:'{ok}'})});
+   const reply=await response.json();assert(reply.errors);assert.equal(acquired,1);assert.equal(released,1);assert.equal(disconnected.listenerCount('abort'),0);
+ } finally {await new Promise(resolve=>listener.close(resolve));}
  console.log('Gene-group cache, isolation, coalescing, expiry, failure, disconnect, timeout, eviction and cancellation lease tests passed');
 })().catch(e=>{console.error(e);process.exitCode=1});

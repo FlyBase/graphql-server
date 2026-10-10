@@ -1,0 +1,8 @@
+FROM node@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y && rm -rf /var/lib/apt/lists/* /usr/local/lib/node_modules/npm /opt/yarn-* /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/yarn /usr/local/bin/yarnpkg
+WORKDIR /app
+COPY dist/bundle.js /app/dist/bundle.js
+COPY cluster.js package.json package-lock.json /app/
+ENV NODE_ENV=production
+USER 881:70
+CMD ["node", "cluster.js"]
