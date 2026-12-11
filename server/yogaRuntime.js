@@ -71,6 +71,9 @@ function createYogaMiddleware({ schema, plugins = [], dataSources = () => ({}) }
         body: JSON.stringify(req.body),
       }, { req, res });
       const body = Buffer.from(await response.arrayBuffer());
+      if (req.geneGroupWork && typeof req.geneGroupWork.complete === 'function') {
+        req.geneGroupWork.complete(response.status, body);
+      }
       if (res.destroyed || res.writableEnded) return;
       res.status(response.status);
       response.headers.forEach((value, name) => {

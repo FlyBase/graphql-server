@@ -97806,7 +97806,7 @@ var require_fbToolSummariesSchemeExtensionPlugin = __commonJS({
 var require_batchedToolSummaries = __commonJS({
   "server/plugins/fbPostgraphileToApolloPlugin/toolSummariesPlugin/batchedToolSummaries.js"(exports2, module2) {
     "use strict";
-    var BATCH_SIZE = 100;
+    var BATCH_SIZE = 500;
     var requests = /* @__PURE__ */ new WeakMap();
     var uses = (condition) => `(SELECT COALESCE(json_agg(json_build_object('id',u.fbcv_id,'name',u.name) ORDER BY u.id),'[]'::json) FROM gene.tool_use u WHERE ${condition})`;
     var tools = (condition) => `(SELECT COALESCE(json_agg(json_build_object('id',t.fbid,'symbol',t.symbol,'relType',t.rel_type,'uses',${uses(
@@ -99044,44 +99044,113 @@ var require_geneGroupCondition = __commonJS({
 // server/plugins/geneGroupDelivery/index.js
 var require_geneGroupDelivery = __commonJS({
   "server/plugins/geneGroupDelivery/index.js"(exports2, module2) {
+    var crypto = require("crypto");
     var { stripIgnoredCharacters } = require_graphql2();
     var { EventEmitter } = require("events");
-    function cacheableVariables(operation, variables) {
-      if (!variables || typeof variables !== "object" || Array.isArray(variables)) return false;
-      if (operation === "GeneGroupTables") return typeof variables.FBgg === "string" && /^FBgg[0-9]{7}$/.test(variables.FBgg);
-      if (operation === "getAlleles") return Array.isArray(variables.fbal_ids) && variables.fbal_ids.length <= 1e4 && variables.fbal_ids.every((id) => typeof id === "string" && /^FBal[0-9]{7}$/.test(id));
-      if (operation === "findTools") {
-        if (variables.gene != null && (typeof variables.gene !== "string" || variables.gene.length > 512)) return false;
-        const expression = variables.expression;
-        if (expression == null) return true;
-        if (typeof expression !== "object" || Array.isArray(expression)) return false;
-        const fields = ["stage", "stageq", "anatomy", "anatomyq", "subcellular", "subcellularq"];
-        return Object.keys(expression).every((k) => fields.includes(k) && (expression[k] == null || typeof expression[k] === "string" && expression[k].length <= 512));
+    var CACHEABLE_OPERATIONS = [
+      "GeneGroupTables",
+      "getAlleles",
+      "getSplitSystemCombinations",
+      "findTools",
+      "GeneToolKitMostCommonlyUsed",
+      "classicalAndInsertionAllelesByGene",
+      "insertionsWithoutAllelesByGene",
+      "transgenicConstructAllelesByGene",
+      "alleleDiseaseVariantsByFBgn",
+      "alleleDiseaseVariantsByFBhh"
+    ];
+    var OPERATION_PATTERN = new RegExp(`\\bquery (${CACHEABLE_OPERATIONS.join("|")})\\(`);
+    var ENVELOPE_KEYS = /* @__PURE__ */ new Set(["query", "variables", "operationName"]);
+    var ID_PATTERNS = {
+      FBgg: /^FBgg[0-9]{7}$/,
+      FBal: /^FBal[0-9]{7}$/,
+      FBgn: /^FBgn[0-9]{7}$/,
+      FBhh: /^FBhh[0-9]{7}$/
+    };
+    function isFlyBaseId(value, prefix) {
+      return typeof value === "string" && ID_PATTERNS[prefix].test(value);
+    }
+    function isOptionalBoolean(value) {
+      return value === void 0 || typeof value === "boolean";
+    }
+    function canonicalCacheVariables(operation, variables) {
+      if (!variables || typeof variables !== "object" || Array.isArray(variables)) return null;
+      if (operation === "GeneGroupTables") {
+        return isFlyBaseId(variables.FBgg, "FBgg") ? { FBgg: variables.FBgg } : null;
       }
-      return false;
+      if (operation === "getAlleles" || operation === "getSplitSystemCombinations") {
+        if (!Array.isArray(variables.fbal_ids) || variables.fbal_ids.length > 1e4 || !variables.fbal_ids.every((id) => isFlyBaseId(id, "FBal"))) return null;
+        return { fbal_ids: variables.fbal_ids };
+      }
+      if (operation === "findTools") {
+        if (variables.gene != null && (typeof variables.gene !== "string" || variables.gene.length > 512)) return null;
+        const expression = variables.expression;
+        const out = {};
+        if (variables.gene !== void 0) out.gene = variables.gene;
+        if (expression == null) {
+          if (expression === null) out.expression = null;
+          return out;
+        }
+        if (typeof expression !== "object" || Array.isArray(expression)) return null;
+        const fields = ["stage", "stageq", "anatomy", "anatomyq", "subcellular", "subcellularq"];
+        if (!Object.keys(expression).every((k) => fields.includes(k) && (expression[k] == null || typeof expression[k] === "string" && expression[k].length <= 512))) return null;
+        const canonExpr = {};
+        for (const f of fields) {
+          if (Object.prototype.hasOwnProperty.call(expression, f)) canonExpr[f] = expression[f];
+        }
+        out.expression = canonExpr;
+        return out;
+      }
+      if (operation === "GeneToolKitMostCommonlyUsed") {
+        return isFlyBaseId(variables.geneId, "FBgn") ? { geneId: variables.geneId } : null;
+      }
+      if (operation === "classicalAndInsertionAllelesByGene") {
+        if (!isFlyBaseId(variables.fbgn, "FBgn") || !isOptionalBoolean(variables.isConstruct)) return null;
+        return variables.isConstruct === void 0 ? { fbgn: variables.fbgn } : { fbgn: variables.fbgn, isConstruct: variables.isConstruct };
+      }
+      if (operation === "insertionsWithoutAllelesByGene" || operation === "alleleDiseaseVariantsByFBgn") {
+        return isFlyBaseId(variables.fbgn, "FBgn") ? { fbgn: variables.fbgn } : null;
+      }
+      if (operation === "transgenicConstructAllelesByGene") {
+        if (!isFlyBaseId(variables.fbgn, "FBgn") || !isOptionalBoolean(variables.isConstruct) || !isOptionalBoolean(variables.geneIsRegulatoryRegion)) return null;
+        const out = { fbgn: variables.fbgn };
+        if (variables.isConstruct !== void 0) out.isConstruct = variables.isConstruct;
+        if (variables.geneIsRegulatoryRegion !== void 0) out.geneIsRegulatoryRegion = variables.geneIsRegulatoryRegion;
+        return out;
+      }
+      if (operation === "alleleDiseaseVariantsByFBhh") {
+        return isFlyBaseId(variables.fbhh, "FBhh") ? { fbhh: variables.fbhh } : null;
+      }
+      return null;
     }
     function createGeneGroupDelivery2(documents, options = {}) {
-      const maxBytes = options.maxBytes || 64 * 1024 * 1024;
-      const ttl = options.ttl || 3e5;
+      const maxBytes = options.maxBytes || 128 * 1024 * 1024;
+      const maxEntries = options.maxEntries || 2048;
+      const maxPending = options.maxPending || 16;
+      const ttl = options.ttl || 24 * 60 * 60 * 1e3;
       const now = options.now || Date.now;
       const approved = /* @__PURE__ */ new Map();
       for (const source of documents) {
-        const match = source.match(/query (GeneGroupTables|getAlleles|findTools)\(/);
+        const match = source.match(OPERATION_PATTERN);
         if (match) approved.set(stripIgnoredCharacters(source), match[1]);
       }
       const cache = /* @__PURE__ */ new Map(), pending = /* @__PURE__ */ new Map();
       let bytes = 0;
+      function entryBytes(key, body) {
+        return key.length + body.length;
+      }
       function remove(key) {
         const old = cache.get(key);
-        if (old) bytes -= old.body.length;
+        if (old) bytes -= old.size;
         cache.delete(key);
       }
       function put(key, body) {
-        if (body.length > maxBytes) return;
+        const size = entryBytes(key, body);
+        if (size > maxBytes) return;
         remove(key);
-        while (cache.size && (bytes + body.length > maxBytes || cache.size >= 32)) remove(cache.keys().next().value);
-        cache.set(key, { body, expires: now() + ttl });
-        bytes += body.length;
+        while (cache.size && (bytes + size > maxBytes || cache.size >= maxEntries)) remove(cache.keys().next().value);
+        cache.set(key, { body, size, expires: now() + ttl });
+        bytes += size;
       }
       function send(res, result) {
         if (res.destroyed || res.finished) return;
@@ -99093,6 +99162,7 @@ var require_geneGroupDelivery = __commonJS({
       return function geneGroupDelivery(req, res, next) {
         const b = req.body || {};
         if (typeof b.query !== "string") return next();
+        if (!Object.keys(b).every((k) => ENVELOPE_KEYS.has(k))) return next();
         let doc;
         try {
           doc = stripIgnoredCharacters(b.query);
@@ -99102,10 +99172,11 @@ var require_geneGroupDelivery = __commonJS({
         const operation = approved.get(doc);
         if (!operation || b.operationName != null && b.operationName !== operation) return next();
         const variables = b.variables == null ? {} : b.variables;
-        if (!cacheableVariables(operation, variables)) return next();
-        const encoded = JSON.stringify(variables);
-        if (Buffer.byteLength(encoded) > 256 * 1024) return next();
-        const key = doc + "\n" + encoded;
+        const canonical = canonicalCacheVariables(operation, variables);
+        if (!canonical) return next();
+        const rawEncoded = JSON.stringify(variables);
+        if (Buffer.byteLength(rawEncoded) > 256 * 1024) return next();
+        const key = crypto.createHash("sha256").update(doc).update("\0").update(JSON.stringify(canonical)).digest("hex");
         const hit = cache.get(key);
         if (hit && hit.expires > now()) {
           cache.delete(key);
@@ -99128,11 +99199,27 @@ var require_geneGroupDelivery = __commonJS({
           res.setHeader("X-FlyBase-Group-Cache", "COALESCED");
           return;
         }
-        if (pending.size >= 8 || work) return next();
+        if (pending.size >= maxPending || work) return next();
         work = new EventEmitter();
         work.clients = /* @__PURE__ */ new Set([res]);
         work.aborted = false;
         work.done = false;
+        work.complete = (status, body) => {
+          if (work.done) return;
+          work.done = true;
+          clearTimeout(work.timer);
+          pending.delete(key);
+          const result = { status, body };
+          if (!work.aborted && result.status === 200 && entryBytes(key, body) <= maxBytes) {
+            try {
+              const parsed = JSON.parse(body.toString());
+              if (parsed.data && !parsed.errors) put(key, body);
+            } catch (_) {
+            }
+          }
+          for (const client of work.clients) if (client !== res) send(client, result);
+          work.clients.clear();
+        };
         pending.set(key, work);
         req.geneGroupWork = work;
         res.setHeader("X-FlyBase-Group-Cache", "MISS");
@@ -99146,20 +99233,8 @@ var require_geneGroupDelivery = __commonJS({
         const end = res.end;
         res.end = function(chunk, encoding, callback) {
           if (!work.done) {
-            work.done = true;
-            clearTimeout(work.timer);
-            pending.delete(key);
             const body = Buffer.isBuffer(chunk) ? chunk : Buffer.from(typeof chunk === "string" ? chunk : "", typeof encoding === "string" ? encoding : "utf8");
-            const result = { status: res.statusCode, body };
-            if (!work.aborted && result.status === 200) {
-              try {
-                const parsed = JSON.parse(body.toString());
-                if (parsed.data && !parsed.errors) put(key, body);
-              } catch (_) {
-              }
-            }
-            for (const client of work.clients) if (client !== res) send(client, result);
-            work.clients.clear();
+            work.complete(res.statusCode, body);
           }
           return end.apply(this, arguments);
         };
@@ -99223,8 +99298,9 @@ var require_fbPostgraphileToApolloPlugin = __commonJS({
     var import_pg_many_to_many = __toESM(require_pg_many_to_many());
     module2.exports = async () => {
       const pgPool = new esm_default.Pool({
-        max: 100
+        max: 100,
         // Limits the concurrent number of connections to the DB. (We will likely never come close to all 100)
+        options: process.env.PGOPTIONS ? `${process.env.PGOPTIONS} -c jit=off` : "-c jit=off"
       });
       const { schema, plugin } = await (0, import_postgraphile_apollo_server.makeSchemaAndPlugin)(
         pgPool,
@@ -124859,6 +124935,9 @@ var require_yogaRuntime = __commonJS({
             body: JSON.stringify(req.body)
           }, { req, res });
           const body = Buffer.from(await response.arrayBuffer());
+          if (req.geneGroupWork && typeof req.geneGroupWork.complete === "function") {
+            req.geneGroupWork.complete(response.status, body);
+          }
           if (res.destroyed || res.writableEnded) return;
           res.status(response.status);
           response.headers.forEach((value, name) => {

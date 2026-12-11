@@ -18,7 +18,8 @@ import PgManyToManyPlugin from '@graphile-contrib/pg-many-to-many';
 
 module.exports = async () => {
   const pgPool = new pg.Pool({
-    max: 100 // Limits the concurrent number of connections to the DB. (We will likely never come close to all 100)
+    max: 100, // Limits the concurrent number of connections to the DB. (We will likely never come close to all 100)
+    options: process.env.PGOPTIONS ? `${process.env.PGOPTIONS} -c jit=off` : '-c jit=off'
   });
 
   /*

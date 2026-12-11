@@ -1,7 +1,7 @@
 'use strict'
 // Read the same public gene views used by PostGraphile. Values are always bound;
 // table/column identifiers below are fixed, never derived from a request.
-const BATCH_SIZE = 100
+const BATCH_SIZE = 500
 const requests = new WeakMap()
 const uses = (condition) =>
   `(SELECT COALESCE(json_agg(json_build_object('id',u.fbcv_id,'name',u.name) ORDER BY u.id),'[]'::json) FROM gene.tool_use u WHERE ${condition})`
