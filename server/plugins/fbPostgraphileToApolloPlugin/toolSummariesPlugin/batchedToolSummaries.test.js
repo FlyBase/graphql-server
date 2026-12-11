@@ -163,10 +163,11 @@ async function main() {
   assert.strictEqual(load('allele', 1), load('allele', '1'))
   promises.push(load('insertion', 1))
   await Promise.all(promises)
+  assert.strictEqual(BATCH_SIZE, 500)
   assert.strictEqual(calls.length, 4)
   assert.deepStrictEqual(
     calls.map((c) => c.args[0].length),
-    [100, 100, 1, 1]
+    [500, 500, 1, 1]
   )
   await load('allele', 1)
   assert.strictEqual(calls.length, 4)
